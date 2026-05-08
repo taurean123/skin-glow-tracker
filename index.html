@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#8b5cf6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Skin Glow" />
+  <meta name="description" content="Daily lifestyle tracker for skin glow — intake, skincare, exercise, hydration" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <title>Skin Glow Tracker</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f9fafb; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+    #root { min-height: 100vh; }
+    @keyframes popIn { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+
+  <script>
+    const { useState, useEffect, createElement: h } = React;
+
+    // ─── LocalStorage persistence ──────────────────────────────
+    const STORAGE_KEY = "skinglow_data";
+
+    function loadAllData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return { days: {}, exercise: {}, startDate: dateKey(new Date()) };
+    }
+
+    function saveAllData(data) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+    }
+
+    let appData = loadAllData();
+
+    function dateKey(d) { return d.toISOString().slice(0, 10); }
+    function today() { return new Date(); }
+
+    // ─── Data Config ───────────────────────────────────────────
+    const DAILY_CHECKLIST = {
+      intake: {
+        label: "Daily Intake", icon: "\u{1F957}",
+        items: [
+          { id: "warm_water", label: "Warm water after waking" },
+          { id: "protein_breakfast", label: "Protein breakfast (eggs/paneer/yogurt/dal)" },
+          { id: "fruit", label: "1 fruit (orange/papaya/berries/guava)" },
+          { id: "nuts_seeds", label: "Nuts & seeds (almonds/walnuts/chia)" },
+          { id: "lunch_veggies", label: "Lunch: 50% veggies + protein + carbs" },
+          { id: "evening_drink", label: "Green tea / lemon water / buttermilk" },
+          { id: "light_dinner", label: "Light dinner: protein + vegetables" },
+          { id: "no_junk", label: "Avoided fried/sugary/bakery items" },
+        ],
+      },
+      hydration: {
+        label: "Water & Lifestyle", icon: "\u{1F4A7}",
+        items: [
+          { id: "water_2_5L", label: "Water: 2.5–3 liters" },
+          { id: "sleep_7h", label: "Sleep: 7–8 hours" },
+          { id: "no_harsh_sun", label: "Avoided harsh midday sun" },
+        ],
+      },
+      skincare_am: {
+        label: "AM Skincare", icon: "☀️",
+        items: [
+          { id: "am_cleanser", label: "Gentle cleanser" },
+          { id: "am_vitc", label: "Vitamin C serum" },
+          { id: "am_moisturizer", label: "Moisturizer" },
+          { id: "am_sunscreen", label: "Sunscreen SPF 30+" },
+        ],
+      },
+      skincare_pm: {
+        label: "PM Skincare", icon: "\u{1F319}",
+        items: [
+          { id: "pm_cleanser", label: "Cleanser" },
+          { id: "pm_niacinamide", label: "Niacinamide serum" },
+          { id: "pm_retinol", label: "Retinol (slow nights only)" },
+          { id: "pm_moisturizer", label: "Moisturizer" },
+        ],
+      },
+      body: {
+        label: "Body Care", icon: "✨",
+        items: [
+          { id: "body_lotion", label: "Moisturizing body lotion" },
+          { id: "body_exfoliation", label: "Weekly gentle body exfoliation" },
+          { id: "body_lactic", label: "Lactic acid lotion (elbows/knees)" },
+        ],
+      },
+    };
+
+    const EXERCISE_DATA = {
+      strength: {
+        label: "Strength Training", icon: "\u{1F4AA}", duration: 30,
+        items: [
+          { id: "str_warmup", label: "Warm-up (5 min)" },
+          { id: "str_upper", label: "Upper body exercises" },
+          { id: "str_lower", label: "Lower body exercises" },
+          { id: "str_core", label: "Core work" },
+          { id: "str_cooldown", label: "Cool-down & stretch (5 min)" },
+        ],
+      },
+      cardio: {
+        label: "Cardio Training", icon: "\u{1F3C3}", duration: 30,
+        items: [
+          { id: "car_warmup", label: "Warm-up (5 min)" },
+          { id: "car_main", label: "Main cardio session (20 min)" },
+          { id: "car_cooldown", label: "Cool-down & stretch (5 min)" },
+        ],
+      },
+    };
+
+    const ALL_ITEMS = Object.values(DAILY_CHECKLIST).flatMap(c => c.items);
+    const ALL_EXERCISE = Object.values(EXERCISE_DATA).flatMap(c => c.items);
+    const TOTAL_ITEMS = ALL_ITEMS.length;
+    const TOTAL_EXERCISE = ALL_EXERCISE.length;
+
+    // ─── Components ────────────────────────────────────────────
+
+    function CircleProgress({ pct, size, stroke, color, children }) {
+      size = size || 100; stroke = stroke || 8; color = color || "#8b5cf6";
+      const r = (size - stroke) / 2;
+      const circ = 2 * Math.PI * r;
+      const offset = circ - (pct / 100) * circ;
+      return h("div", { style: { position: "relative", width: size, height: size } },
+        h("svg", { width: size, height: size, style: { transform: "rotate(-90deg)" } },
+          h("circle", { cx: size/2, cy: size/2, r, fill: "none", stroke: "#e5e7eb", strokeWidth: stroke }),
+          h("circle", { cx: size/2, cy: size/2, r, fill: "none", stroke: color, strokeWidth: stroke, strokeDasharray: circ, strokeDashoffset: offset, strokeLinecap: "round", style: { transition: "stroke-dashoffset 0.5s ease" } })
+        ),
+        h("div", { style: { position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" } }, children)
+      );
+    }
+
+    function Checkbox({ checked, onClick, color }) {
+      color = color || "linear-gradient(135deg, #8b5cf6, #6366f1)";
+      return h("div", {
+        onClick: function(e) { e.preventDefault(); e.stopPropagation(); onClick(); },
+        style: { width: 24, height: 24, borderRadius: 7, border: checked ? "none" : "2px solid #d1d5db", background: checked ? color : "#fff", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transition: "all 0.15s ease", cursor: "pointer" }
+      }, checked ? h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "#fff", strokeWidth: 3 }, h("polyline", { points: "20 6 9 17 4 12" })) : null);
+    }
+
+    function CategoryCard({ category, checks, onToggle, expanded, onExpand }) {
+      const done = category.items.filter(i => checks[i.id]).length;
+      const total = category.items.length;
+      const pct = Math.round((done / total) * 100);
+      return h("div", { style: { background: "#fff", borderRadius: 16, marginBottom: 12, boxShadow: "0 1px 4px rgba(0,0,0,0.06)", overflow: "hidden", border: done === total ? "2px solid #34d399" : "1px solid #f3f4f6" } },
+        h("div", { onClick: onExpand, style: { display: "flex", alignItems: "center", padding: "14px 16px", cursor: "pointer", gap: 12 } },
+          h("span", { style: { fontSize: 22 } }, category.icon),
+          h("div", { style: { flex: 1 } },
+            h("div", { style: { fontWeight: 600, fontSize: 15, color: "#1f2937" } }, category.label),
+            h("div", { style: { fontSize: 12, color: "#9ca3af", marginTop: 2 } }, done + "/" + total + " completed")
+          ),
+          h("div", { style: { background: done === total ? "#d1fae5" : "#f3f4f6", color: done === total ? "#059669" : "#6b7280", borderRadius: 20, padding: "4px 12px", fontSize: 13, fontWeight: 600 } }, pct + "%"),
+          h("span", { style: { transform: expanded ? "rotate(180deg)" : "rotate(0)", transition: "transform 0.2s", fontSize: 14, color: "#9ca3af" } }, "▼")
+        ),
+        expanded ? h("div", { style: { padding: "0 16px 14px" } },
+          category.items.map(function(item) {
+            return h("div", { key: item.id, style: { display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: "1px solid #f9fafb", fontSize: 14, color: checks[item.id] ? "#6b7280" : "#1f2937", textDecoration: checks[item.id] ? "line-through" : "none" } },
+              h(Checkbox, { checked: !!checks[item.id], onClick: function() { onToggle(item.id); } }),
+              item.label
+            );
+          })
+        ) : null
+      );
+    }
+
+    function WeekView({ allDays }) {
+      const t = today();
+      const weekDays = [];
+      const dow = t.getDay();
+      const sow = new Date(t);
+      sow.setDate(t.getDate() - ((dow + 6) % 7));
+      for (let i = 0; i < 7; i++) { const d = new Date(sow); d.setDate(sow.getDate() + i); weekDays.push(d); }
+      const labels = ["M","T","W","T","F","S","S"];
+      return h("div", { style: { display: "flex", justifyContent: "space-between", padding: "0 4px", marginBottom: 16 } },
+        weekDays.map(function(d, i) {
+          const key = dateKey(d);
+          const dc = allDays[key] || {};
+          const done = ALL_ITEMS.filter(item => dc[item.id]).length;
+          const pct = done / TOTAL_ITEMS;
+          const isToday = key === dateKey(t);
+          const isFuture = d > t;
+          return h("div", { key: i, style: { textAlign: "center", flex: 1 } },
+            h("div", { style: { fontSize: 11, color: "#9ca3af", marginBottom: 4, fontWeight: 500 } }, labels[i]),
+            h("div", { style: { width: 36, height: 36, borderRadius: "50%", margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: isToday ? 700 : 500, background: isFuture ? "#f9fafb" : pct === 1 ? "linear-gradient(135deg, #8b5cf6, #6366f1)" : pct > 0 ? "rgba(139,92,246," + (0.1+pct*0.3) + ")" : isToday ? "#f3f4f6" : "#f9fafb", color: pct === 1 ? "#fff" : isToday ? "#8b5cf6" : "#6b7280", border: isToday ? "2px solid #8b5cf6" : "none" } }, d.getDate())
+          );
+        })
+      );
+    }
+
+    function ExerciseTab({ exerciseChecks, onToggle }) {
+      const sDone = EXERCISE_DATA.strength.items.filter(i => exerciseChecks[i.id]).length;
+      const cDone = EXERCISE_DATA.cardio.items.filter(i => exerciseChecks[i.id]).length;
+      const totalDone = sDone + cDone;
+      const totalPct = Math.round((totalDone / TOTAL_EXERCISE) * 100);
+
+      return h("div", null,
+        h("div", { style: { fontWeight: 700, fontSize: 18, color: "#1f2937", marginBottom: 4 } }, "Today's Workout"),
+        h("div", { style: { fontSize: 13, color: "#9ca3af", marginBottom: 16 } }, "Strength + Cardio = 60 min total"),
+        h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 20 } },
+          h("div", { style: { background: "linear-gradient(135deg, #ef4444, #dc2626)", borderRadius: 14, padding: 14, color: "#fff", textAlign: "center" } },
+            h("div", { style: { fontSize: 22, fontWeight: 800 } }, sDone + "/" + EXERCISE_DATA.strength.items.length),
+            h("div", { style: { fontSize: 11, opacity: 0.85, marginTop: 2 } }, "Strength")
+          ),
+          h("div", { style: { background: "linear-gradient(135deg, #3b82f6, #2563eb)", borderRadius: 14, padding: 14, color: "#fff", textAlign: "center" } },
+            h("div", { style: { fontSize: 22, fontWeight: 800 } }, cDone + "/" + EXERCISE_DATA.cardio.items.length),
+            h("div", { style: { fontSize: 11, opacity: 0.85, marginTop: 2 } }, "Cardio")
+          ),
+          h("div", { style: { background: "#fff", borderRadius: 14, padding: 14, border: "1px solid #f3f4f6", textAlign: "center" } },
+            h("div", { style: { fontSize: 22, fontWeight: 800, color: totalPct === 100 ? "#059669" : "#1f2937" } }, totalPct + "%"),
+            h("div", { style: { fontSize: 11, color: "#9ca3af", marginTop: 2 } }, "Done")
+          )
+        ),
+        Object.entries(EXERCISE_DATA).map(function([key, cat]) {
+          const done = cat.items.filter(i => exerciseChecks[i.id]).length;
+          const allDone = done === cat.items.length;
+          const barColor = key === "strength" ? "linear-gradient(90deg, #ef4444, #dc2626)" : "linear-gradient(90deg, #3b82f6, #2563eb)";
+          const checkColor = key === "strength" ? "linear-gradient(135deg, #ef4444, #dc2626)" : "linear-gradient(135deg, #3b82f6, #2563eb)";
+          return h("div", { key: key, style: { background: "#fff", borderRadius: 16, marginBottom: 12, padding: 16, boxShadow: "0 1px 4px rgba(0,0,0,0.06)", border: allDone ? "2px solid #34d399" : "1px solid #f3f4f6" } },
+            h("div", { style: { display: "flex", alignItems: "center", gap: 10, marginBottom: 12 } },
+              h("span", { style: { fontSize: 22 } }, cat.icon),
+              h("div", { style: { flex: 1 } },
+                h("div", { style: { fontWeight: 700, fontSize: 15, color: "#1f2937" } }, cat.label),
+                h("div", { style: { fontSize: 12, color: "#9ca3af", marginTop: 1 } }, cat.duration + " minutes")
+              ),
+              allDone ? h("span", { style: { background: "#d1fae5", color: "#059669", borderRadius: 20, padding: "4px 10px", fontSize: 12, fontWeight: 600 } }, "Done") : null
+            ),
+            h("div", { style: { height: 6, background: "#f3f4f6", borderRadius: 3, marginBottom: 14, overflow: "hidden" } },
+              h("div", { style: { height: "100%", borderRadius: 3, transition: "width 0.4s ease", width: (done/cat.items.length*100)+"%", background: barColor } })
+            ),
+            cat.items.map(function(item) {
+              return h("div", { key: item.id, style: { display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: "1px solid #f9fafb", fontSize: 14, color: exerciseChecks[item.id] ? "#6b7280" : "#1f2937", textDecoration: exerciseChecks[item.id] ? "line-through" : "none" } },
+                h(Checkbox, { checked: !!exerciseChecks[item.id], onClick: function() { onToggle(item.id); }, color: checkColor }),
+                item.label
+              );
+            })
+          );
+        }),
+        h("div", { style: { background: "#fffbeb", borderRadius: 12, padding: 14, marginTop: 8, border: "1px solid #fde68a" } },
+          h("div", { style: { fontSize: 13, fontWeight: 600, color: "#92400e", marginBottom: 4 } }, "Weekly Split Suggestion"),
+          h("div", { style: { fontSize: 12, color: "#a16207", lineHeight: 1.6 } },
+            "Mon/Wed/Fri — Strength + Cardio", h("br"), "Tue/Thu — Cardio only or active recovery", h("br"), "Sat — Light activity / yoga", h("br"), "Sun — Rest day"
+          )
+        )
+      );
+    }
+
+    function StatsTab({ allDays, allExercise }) {
+      const keys = Object.keys(allDays).sort();
+      const totalDaysLogged = keys.filter(k => Object.values(allDays[k]).some(v => v)).length;
+      let streak = 0;
+      const t = today();
+      for (let i = 0; i < 365; i++) {
+        const d = new Date(t); d.setDate(t.getDate() - i);
+        const k = dateKey(d);
+        const dc = allDays[k] || {};
+        const done = ALL_ITEMS.filter(item => dc[item.id]).length;
+        if (done >= Math.floor(TOTAL_ITEMS * 0.5)) streak++; else if (i > 0) break;
+      }
+      const categoryStats = Object.entries(DAILY_CHECKLIST).map(function([key, cat]) {
+        let td = 0, tp = 0;
+        keys.forEach(function(k) { const d = allDays[k]; cat.items.forEach(function(item) { tp++; if (d[item.id]) td++; }); });
+        return Object.assign({}, cat, { rate: tp > 0 ? Math.round(td/tp*100) : 0 });
+      });
+      const exKeys = Object.keys(allExercise).sort();
+      const exerciseDays = exKeys.filter(k => Object.values(allExercise[k]).some(v => v)).length;
+
+      return h("div", null,
+        h("div", { style: { fontWeight: 700, fontSize: 18, color: "#1f2937", marginBottom: 16 } }, "Your Stats"),
+        h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 20 } },
+          h("div", { style: { background: "linear-gradient(135deg, #8b5cf6, #6366f1)", borderRadius: 16, padding: 14, color: "#fff", textAlign: "center" } },
+            h("div", { style: { fontSize: 24, fontWeight: 800 } }, streak),
+            h("div", { style: { fontSize: 11, opacity: 0.85 } }, "Streak")
+          ),
+          h("div", { style: { background: "#fff", borderRadius: 16, padding: 14, border: "1px solid #f3f4f6", textAlign: "center" } },
+            h("div", { style: { fontSize: 24, fontWeight: 800, color: "#1f2937" } }, totalDaysLogged),
+            h("div", { style: { fontSize: 11, color: "#9ca3af" } }, "Days Logged")
+          ),
+          h("div", { style: { background: "#fff", borderRadius: 16, padding: 14, border: "1px solid #f3f4f6", textAlign: "center" } },
+            h("div", { style: { fontSize: 24, fontWeight: 800, color: "#ef4444" } }, exerciseDays),
+            h("div", { style: { fontSize: 11, color: "#9ca3af" } }, "Workouts")
+          )
+        ),
+        h("div", { style: { fontWeight: 600, fontSize: 15, color: "#1f2937", marginBottom: 12 } }, "Consistency by Category"),
+        categoryStats.map(function(cat, i) {
+          return h("div", { key: i, style: { marginBottom: 14 } },
+            h("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 4 } },
+              h("span", { style: { fontSize: 13, color: "#4b5563" } }, cat.icon + " " + cat.label),
+              h("span", { style: { fontSize: 13, fontWeight: 600, color: "#8b5cf6" } }, cat.rate + "%")
+            ),
+            h("div", { style: { height: 8, background: "#f3f4f6", borderRadius: 4, overflow: "hidden" } },
+              h("div", { style: { height: "100%", width: cat.rate + "%", background: "linear-gradient(90deg, #8b5cf6, #6366f1)", borderRadius: 4, transition: "width 0.5s ease" } })
+            )
+          );
+        }),
+        h("div", { style: { background: "#fffbeb", borderRadius: 12, padding: 14, marginTop: 16, border: "1px solid #fde68a" } },
+          h("div", { style: { fontSize: 13, fontWeight: 600, color: "#92400e", marginBottom: 4 } }, "Consistency Tip"),
+          h("div", { style: { fontSize: 12, color: "#a16207", lineHeight: 1.5 } }, "Protein + fruits + water + sleep + sunscreen + vitamin C + niacinamide + slow retinol. That combination gives the most natural, safe glow.")
+        )
+      );
+    }
+
+    function PlanTab() {
+      const pillars = [
+        { icon: "\u{1F969}", title: "Protein + Nutrition", desc: "Eggs, paneer, dal, nuts daily. 50% veggies at lunch." },
+        { icon: "\u{1F4A7}", title: "Hydration", desc: "2.5–3 liters water daily. More if sweating." },
+        { icon: "\u{1F634}", title: "Sleep", desc: "7–8 hours. Non-negotiable for glow." },
+        { icon: "\u{1F9F4}", title: "Sunscreen", desc: "SPF 30+ daily. More important than any brightening cream." },
+        { icon: "\u{1F4AA}", title: "Exercise", desc: "Strength + Cardio, 30 min each. 4–5 days/week." },
+        { icon: "\u{1F9D8}", title: "Consistency", desc: "Stick to the routine. Results come from daily habits, not products." },
+      ];
+      const tips = [
+        { icon: "\u{1F9F4}", title: "Morning Pattern", desc: "Vitamin C + Sunscreen" },
+        { icon: "\u{1F319}", title: "Night Pattern", desc: "Niacinamide or Retinol (not both acids)" },
+        { icon: "\u{1F9FD}", title: "Exfoliation", desc: "Once weekly only, not on retinol night" },
+        { icon: "\u{1F6AB}", title: "Avoid", desc: "Scrubs, bleaching, steroid creams, too many actives" },
+        { icon: "\u{1F95B}", title: "Supplements", desc: "Test Vit D, B12, iron before taking. Protein > collagen." },
+        { icon: "⚠️", title: "See a Derm If", desc: "Severe acne, cystic pimples, sudden pigmentation, melasma, burning" },
+      ];
+      return h("div", null,
+        h("div", { style: { fontWeight: 700, fontSize: 18, color: "#1f2937", marginBottom: 4 } }, "Lifestyle Glow Plan"),
+        h("div", { style: { fontSize: 13, color: "#9ca3af", marginBottom: 16 } }, "Your daily pillars for lasting results"),
+        pillars.map(function(p, i) {
+          return h("div", { key: i, style: { background: "#fff", borderRadius: 14, padding: 14, marginBottom: 10, border: "1px solid #f3f4f6", display: "flex", gap: 12, alignItems: "flex-start" } },
+            h("div", { style: { width: 40, height: 40, borderRadius: 12, background: "#f3f4f6", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20, flexShrink: 0 } }, p.icon),
+            h("div", null,
+              h("div", { style: { fontWeight: 600, fontSize: 14, color: "#1f2937" } }, p.title),
+              h("div", { style: { fontSize: 13, color: "#6b7280", marginTop: 2, lineHeight: 1.4 } }, p.desc)
+            )
+          );
+        }),
+        h("div", { style: { fontWeight: 700, fontSize: 16, color: "#1f2937", marginTop: 20, marginBottom: 12 } }, "Quick Rules"),
+        tips.map(function(t, i) {
+          return h("div", { key: i, style: { display: "flex", gap: 12, alignItems: "flex-start", padding: "12px 0", borderBottom: i < tips.length - 1 ? "1px solid #f3f4f6" : "none" } },
+            h("span", { style: { fontSize: 20 } }, t.icon),
+            h("div", null,
+              h("div", { style: { fontWeight: 600, fontSize: 14, color: "#1f2937" } }, t.title),
+              h("div", { style: { fontSize: 13, color: "#6b7280", marginTop: 2 } }, t.desc)
+            )
+          );
+        })
+      );
+    }
+
+    // ─── Main App ──────────────────────────────────────────────
+    function App() {
+      const [tab, setTab] = useState("today");
+      const [checks, setChecks] = useState(appData.days[dateKey(today())] || {});
+      const [exerciseChecks, setExerciseChecks] = useState(appData.exercise[dateKey(today())] || {});
+      const [allDays, setAllDays] = useState(appData.days);
+      const [allExercise, setAllExercise] = useState(appData.exercise);
+      const [expanded, setExpanded] = useState("intake");
+      const [showConfetti, setShowConfetti] = useState(false);
+      const todayKey = dateKey(today());
+
+      function toggle(id) {
+        const next = Object.assign({}, checks, {}); next[id] = !next[id];
+        setChecks(next);
+        appData.days[todayKey] = next; saveAllData(appData);
+        setAllDays(Object.assign({}, appData.days));
+        const done = ALL_ITEMS.filter(item => next[item.id]).length;
+        if (done === TOTAL_ITEMS && !showConfetti) { setShowConfetti(true); setTimeout(function() { setShowConfetti(false); }, 2500); }
+      }
+
+      function toggleExercise(id) {
+        const next = Object.assign({}, exerciseChecks); next[id] = !next[id];
+        setExerciseChecks(next);
+        appData.exercise[todayKey] = next; saveAllData(appData);
+        setAllExercise(Object.assign({}, appData.exercise));
+      }
+
+      const done = ALL_ITEMS.filter(item => checks[item.id]).length;
+      const pct = Math.round((done / TOTAL_ITEMS) * 100);
+      const startDate = new Date(appData.startDate);
+      const dayNum = Math.max(1, Math.floor((today() - startDate) / 86400000) + 1);
+
+      const tabs = [
+        { id: "today", label: "Today", icon: "\u{1F4CB}" },
+        { id: "exercise", label: "Exercise", icon: "\u{1F4AA}" },
+        { id: "stats", label: "Stats", icon: "\u{1F4CA}" },
+        { id: "plan", label: "Plan", icon: "\u{1F5D3}️" },
+      ];
+
+      return h("div", { style: { maxWidth: 420, margin: "0 auto", background: "#f9fafb", minHeight: "100vh", position: "relative", overflow: "hidden" } },
+        // Confetti
+        showConfetti ? h("div", { style: { position: "fixed", inset: 0, zIndex: 100, pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center" } },
+          h("div", { style: { background: "rgba(139,92,246,0.9)", color: "#fff", borderRadius: 20, padding: "20px 32px", fontSize: 18, fontWeight: 700, animation: "popIn 0.3s ease" } }, "All Done Today! Keep Glowing")
+        ) : null,
+
+        // Header
+        h("div", { style: { background: "linear-gradient(135deg, #8b5cf6 0%, #6366f1 50%, #4f46e5 100%)", padding: "20px 20px 24px", borderRadius: "0 0 28px 28px", color: "#fff" } },
+          h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 } },
+            h("div", null,
+              h("div", { style: { fontSize: 22, fontWeight: 800 } }, "Skin Glow"),
+              h("div", { style: { fontSize: 13, opacity: 0.8, marginTop: 2 } }, "Day " + dayNum + " — Lifestyle Tracker")
+            ),
+            h("div", { style: { background: "rgba(255,255,255,0.2)", borderRadius: 12, padding: "6px 12px", fontSize: 12, fontWeight: 600 } },
+              new Date().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+            )
+          ),
+          (tab === "today" || tab === "exercise") ? h("div", { style: { display: "flex", alignItems: "center", gap: 20 } },
+            h(CircleProgress, { pct: pct, size: 80, stroke: 6, color: "#fff" },
+              h("div", { style: { fontSize: 20, fontWeight: 800, color: "#fff" } }, pct + "%")
+            ),
+            h("div", null,
+              h("div", { style: { fontSize: 15, fontWeight: 600 } }, done + "/" + TOTAL_ITEMS + " habits done"),
+              h("div", { style: { fontSize: 12, opacity: 0.8, marginTop: 4, lineHeight: 1.4 } }, pct === 100 ? "Perfect day! Keep it up." : pct >= 70 ? "Almost there, finish strong!" : pct >= 40 ? "Good progress, keep going!" : "Start checking off your habits!"),
+              h("div", { style: { marginTop: 8, height: 6, background: "rgba(255,255,255,0.2)", borderRadius: 3, width: 160 } },
+                h("div", { style: { height: "100%", width: pct + "%", background: "#fff", borderRadius: 3, transition: "width 0.4s ease" } })
+              )
+            )
+          ) : null
+        ),
+
+        // Content
+        h("div", { style: { padding: "16px 16px 100px" } },
+          tab === "today" ? h("div", null,
+            h(WeekView, { allDays: allDays }),
+            Object.entries(DAILY_CHECKLIST).map(function([key, cat]) {
+              return h(CategoryCard, { key: key, category: cat, checks: checks, onToggle: toggle, expanded: expanded === key, onExpand: function() { setExpanded(expanded === key ? null : key); } });
+            })
+          ) : null,
+          tab === "exercise" ? h(ExerciseTab, { exerciseChecks: exerciseChecks, onToggle: toggleExercise }) : null,
+          tab === "stats" ? h(StatsTab, { allDays: allDays, allExercise: allExercise }) : null,
+          tab === "plan" ? h(PlanTab, null) : null
+        ),
+
+        // Bottom nav
+        h("div", { style: { position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 420, background: "#fff", borderTop: "1px solid #f3f4f6", display: "flex", padding: "8px 0 env(safe-area-inset-bottom, 20px)", zIndex: 50 } },
+          tabs.map(function(t) {
+            return h("div", { key: t.id, onClick: function() { setTab(t.id); }, style: { flex: 1, textAlign: "center", cursor: "pointer", padding: "6px 0" } },
+              h("div", { style: { fontSize: 20 } }, t.icon),
+              h("div", { style: { fontSize: 11, fontWeight: tab === t.id ? 700 : 500, color: tab === t.id ? "#8b5cf6" : "#9ca3af", marginTop: 2 } }, t.label),
+              tab === t.id ? h("div", { style: { width: 4, height: 4, borderRadius: "50%", background: "#8b5cf6", margin: "4px auto 0" } }) : null
+            );
+          })
+        )
+      );
+    }
+
+    // ─── Mount ──────────────────────────────────────────────────
+    ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+
+    // ─── Register Service Worker ───────────────────────────────
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function() {
+        navigator.serviceWorker.register("/sw.js").catch(function() {});
+      });
+    }
+  </script>
+</body>
+</html>
